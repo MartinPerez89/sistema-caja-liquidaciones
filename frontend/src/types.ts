@@ -41,7 +41,10 @@ export interface Movement {
   cancelled_reason?: string | null;
   cancelled_at?: string | null;
   cancelled_by?: string | null;
+  linked_payment_id?: number | null;
+  linked_extraction_id?: number | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export interface Employee {

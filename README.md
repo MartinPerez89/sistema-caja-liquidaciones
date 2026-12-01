@@ -39,6 +39,31 @@ Haga doble clic en `iniciar_sistema.bat` o ejecute en PowerShell:
 | **RF-11** | **Historial y Auditoría** | Bitácora inmutable con usuario, timestamp, acción, datos anteriores, datos nuevos y motivo obligatorio. |
 | **RF-12** | **Reportes y Exportaciones** | Exportación nativa a **Excel (.xlsx)** y vista optimizada para impresión o **guardar como PDF**. |
 | **RF-13** | **Roles y Permisos** | Selector de rol **Administrador** / **Operador** en la barra superior. |
+| **RF-14** | **Edición de Movimientos Registrados** | Permitir corregir movimientos de ingresos y egresos luego de su carga, con motivo obligatorio, auditoría de valores anteriores y nuevos, validación de semana abierta y actualización consistente de saldos y liquidaciones relacionadas. |
+
+### RF-14 — Edición de Movimientos Registrados
+
+El sistema debe permitir modificar un movimiento de ingreso o egreso ya registrado desde la vista de Caja Diaria, sin eliminar el registro original de la auditoría. La modificación debe dejar constancia del usuario, fecha y hora, motivo y valores anteriores y nuevos.
+
+**Datos editables:** fecha, importe, concepto, categoría, origen de fondos, entidad relacionada y observaciones. El tipo (ingreso o egreso) y el identificador del movimiento no se modifican.
+
+**Reglas de aceptación:**
+
+1. La acción de editar se ofrece únicamente para movimientos activos y registrados en una semana abierta. Los movimientos anulados no se pueden editar; las semanas cerradas deben reabrirse por el flujo existente antes de permitir cambios.
+2. El sistema exige un motivo descriptivo antes de guardar y registra la modificación en la bitácora con usuario, timestamp, valores anteriores y valores nuevos.
+3. Si cambia la fecha, el sistema determina la semana que corresponde a esa fecha, valida que esté abierta y actualiza la asociación del movimiento. Si la fecha no pertenece a ninguna semana operativa, rechaza el cambio e informa el motivo.
+4. El importe debe ser mayor que cero y los campos obligatorios deben conservar las validaciones del alta. El sistema debe advertir sobre posibles duplicados y permitir al usuario revisar antes de confirmar, según RF-01.
+5. Una vez guardada la modificación, saldos, reportes y liquidaciones afectadas se recalculan para la semana anterior y la nueva, cuando corresponda.
+6. Los movimientos generados por pagos salariales o extracciones no se editan desde la edición general de Caja Diaria, ya que tienen registros relacionados. El sistema debe informar que se corrijan desde su flujo específico o mediante anulación y nueva carga, conservando los vínculos y la auditoría.
+7. Si la operación falla en alguna validación, no debe persistir parcialmente ningún cambio.
+
+**Criterios de aceptación:**
+
+- Al editar un ingreso o egreso elegible y guardar los cambios, la lista y los totales de caja reflejan los nuevos datos.
+- Al modificar un adelanto u otro egreso asociado a un empleado, las liquidaciones relacionadas reflejan el ajuste sin duplicar ni omitir importes.
+- Al mover un movimiento a otra semana abierta, ambas semanas reflejan el cambio y la bitácora conserva el antes y el después.
+- En semanas cerradas, movimientos anulados y movimientos vinculados a pagos o extracciones, la edición general no está disponible o es rechazada por el servidor con un mensaje claro.
+- La bitácora permite identificar quién hizo el cambio, cuándo lo hizo, por qué y qué datos modificó.
 
 ---
 

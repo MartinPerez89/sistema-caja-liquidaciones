@@ -14,14 +14,15 @@ class MovementCreate(BaseModel):
     related_entity_id: Optional[int] = None
     notes: Optional[str] = ""
     user: str = "Operador"
+    exclude_movement_id: Optional[int] = None
 
 class MovementUpdate(BaseModel):
     date: Optional[str] = None
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, description="Importe positivo mayor a cero")
     concept: str
     category: str
     fund_source: Literal['CAJA', 'FONDOS_EXTERNOS']
-    related_entity_type: Optional[str] = None
+    related_entity_type: Optional[Literal['EMPLEADO', 'PROVEEDOR', 'OTRO']] = None
     related_entity_id: Optional[int] = None
     notes: Optional[str] = ""
     reason: str = Field(min_length=3, description="Motivo obligatorio del cambio para auditoría")

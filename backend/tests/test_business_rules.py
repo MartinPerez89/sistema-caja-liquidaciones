@@ -5,11 +5,15 @@ import json
 from decimal import Decimal
 
 # Test database in-memory or temp file
+from fastapi import HTTPException
 from backend.database import init_db
+from backend.models import MovementCreate, MovementUpdate
+from backend.routes.movements import perform_update_movement, perform_check_duplicate
 from backend.rules_engine import (
     calculate_week_cash_balance,
     calculate_employee_weekly_liquidation,
     get_employee_daily_value,
+    sync_all_weekly_liquidations,
     round_money
 )
 
@@ -251,6 +255,314 @@ class TestBusinessRules(unittest.TestCase):
         liq_w2 = calculate_employee_weekly_liquidation(self.conn, week2_id, ariel_id)
         self.assertEqual(liq_w2["previous_debt"], 60000.0)
         self.assertEqual(liq_w2["net_to_pay"], 220000.0)
+
+    def test_rf14_edit_movement_updates_cash_and_logs_audit(self):
+        """RF-14: Editar movimiento actualiza totales de caja, conserva tipo/id y registra antes/después en bitácora."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM weeks WHERE week_code = '2026-W47'")
+        week_id = cursor.fetchone()["id"]
+        cursor.execute("UPDATE weeks SET initial_cash = 100000.0 WHERE id = ?", (week_id,))
+
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source, notes)
+            VALUES (?, '2026-11-16', 'EGRESO', 25000.0, 'Compra librería', 'Compra', 'CAJA', 'Factura A')
+        """, (week_id,))
+        mov_id = cursor.lastrowid
+        self.conn.commit()
+
+        # Saldo inicial: 100.000 - 25.000 = 75.000
+        self.assertEqual(calculate_week_cash_balance(self.conn, week_id)["current_cash"], 75000.0)
+
+        # Editar importe, concepto, origen de fondos y observaciones
+        res = perform_update_movement(self.conn, mov_id, MovementUpdate(
+            date="2026-11-17",
+            amount=40000.0,
+            concept="Compra insumos oficina",
+            category="Proveedor",
+            fund_source="FONDOS_EXTERNOS",
+            related_entity_type="PROVEEDOR",
+            notes="Pagado por transferencia",
+            reason="Corrección de importe y medio de pago",
+            user="Administrador"
+        ))
+        self.conn.commit()
+
+        self.assertFalse(res["moved_week"])
+        # Al pasar a FONDOS_EXTERNOS, caja vuelve a 100.000
+        self.assertEqual(calculate_week_cash_balance(self.conn, week_id)["current_cash"], 100000.0)
+
+        # Verificar que id y type no cambiaron
+        cursor.execute("SELECT * FROM movements WHERE id = ?", (mov_id,))
+        updated = dict(cursor.fetchone())
+        self.assertEqual(updated["type"], "EGRESO")
+        self.assertEqual(updated["amount"], 40000.0)
+        self.assertEqual(updated["concept"], "Compra insumos oficina")
+        self.assertEqual(updated["category"], "Proveedor")
+        self.assertEqual(updated["fund_source"], "FONDOS_EXTERNOS")
+        self.assertEqual(updated["related_entity_type"], "PROVEEDOR")
+
+        # Verificar bitácora con usuario, timestamp, motivo, antes y después
+        cursor.execute("SELECT * FROM audit_log WHERE entity_type = 'movements' AND entity_id = ? AND action = 'UPDATE_MOVEMENT'", (str(mov_id),))
+        audit = cursor.fetchone()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit["user"], "Administrador")
+        self.assertEqual(audit["reason"], "Corrección de importe y medio de pago")
+        self.assertIsNotNone(audit["timestamp"])
+        prev_json = json.loads(audit["previous_data"])
+        new_json = json.loads(audit["new_data"])
+        self.assertEqual(prev_json["amount"], 25000.0)
+        self.assertEqual(prev_json["fund_source"], "CAJA")
+        self.assertEqual(new_json["amount"], 40000.0)
+        self.assertEqual(new_json["fund_source"], "FONDOS_EXTERNOS")
+
+    def test_rf14_edit_advance_recalculates_liquidations(self):
+        """RF-14: Modificar un adelanto asociado a un empleado recalcula liquidaciones sin duplicar ni omitir."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM weeks WHERE week_code = '2026-W47'")
+        week_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Ariel'")
+        ariel_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Erica'")
+        erica_id = cursor.fetchone()["id"]
+
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source, related_entity_type, related_entity_id)
+            VALUES (?, '2026-11-18', 'EGRESO', 20000.0, 'Adelanto sueldo', 'Adelanto', 'CAJA', 'EMPLEADO', ?)
+        """, (week_id, ariel_id))
+        mov_id = cursor.lastrowid
+        sync_all_weekly_liquidations(self.conn, week_id)
+        self.conn.commit()
+
+        cursor.execute("SELECT advances_total, net_to_pay FROM liquidations WHERE week_id = ? AND employee_id = ?", (week_id, ariel_id))
+        row = cursor.fetchone()
+        self.assertEqual(row["advances_total"], 20000.0)
+        self.assertEqual(row["net_to_pay"], 140000.0)
+
+        # Cambiar importe a 35.000 y reasignar a Erica
+        perform_update_movement(self.conn, mov_id, MovementUpdate(
+            date="2026-11-18",
+            amount=35000.0,
+            concept="Adelanto Erica",
+            category="Adelanto",
+            fund_source="CAJA",
+            related_entity_type="EMPLEADO",
+            related_entity_id=erica_id,
+            reason="El adelanto correspondía a Erica y por mayor monto",
+            user="Administrador"
+        ))
+        self.conn.commit()
+
+        cursor.execute("SELECT advances_total, net_to_pay FROM liquidations WHERE week_id = ? AND employee_id = ?", (week_id, ariel_id))
+        ariel_liq = cursor.fetchone()
+        self.assertEqual(ariel_liq["advances_total"], 0.0)
+        self.assertEqual(ariel_liq["net_to_pay"], 160000.0)
+
+        cursor.execute("SELECT advances_total, net_to_pay FROM liquidations WHERE week_id = ? AND employee_id = ?", (week_id, erica_id))
+        erica_liq = cursor.fetchone()
+        self.assertEqual(erica_liq["advances_total"], 35000.0)
+        self.assertEqual(erica_liq["net_to_pay"], 175000.0)
+
+    def test_rf14_move_movement_to_another_open_week_and_validate_target(self):
+        """RF-14: Cambiar fecha reasigna semana si está abierta; rechaza fechas sin semana o en semana cerrada."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM weeks WHERE week_code = '2026-W47'")
+        week1_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Ariel'")
+        ariel_id = cursor.fetchone()["id"]
+
+        cursor.execute("""
+            INSERT INTO weeks (week_code, start_date, end_date, initial_cash, status)
+            VALUES ('2026-W48', '2026-11-23', '2026-11-27', 50000.0, 'OPEN')
+        """)
+        week2_id = cursor.lastrowid
+
+        cursor.execute("""
+            INSERT INTO weeks (week_code, start_date, end_date, initial_cash, status)
+            VALUES ('2026-W46', '2026-11-09', '2026-11-13', 0.0, 'CLOSED')
+        """)
+
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source, related_entity_type, related_entity_id)
+            VALUES (?, '2026-11-20', 'EGRESO', 10000.0, 'Adelanto viernes', 'Adelanto', 'CAJA', 'EMPLEADO', ?)
+        """, (week1_id, ariel_id))
+        mov_id = cursor.lastrowid
+        sync_all_weekly_liquidations(self.conn, week1_id)
+        sync_all_weekly_liquidations(self.conn, week2_id)
+        self.conn.commit()
+
+        # Intentar mover a una fecha sin semana operativa (ej: sábado 2026-11-21) -> rechazo atómico
+        with self.assertRaises(HTTPException) as ctx_no_week:
+            perform_update_movement(self.conn, mov_id, MovementUpdate(
+                date="2026-11-21",
+                amount=10000.0,
+                concept="Adelanto viernes",
+                category="Adelanto",
+                fund_source="CAJA",
+                related_entity_type="EMPLEADO",
+                related_entity_id=ariel_id,
+                reason="Mover a fin de semana",
+                user="Administrador"
+            ))
+        self.assertEqual(ctx_no_week.exception.status_code, 400)
+
+        # Intentar mover a una semana cerrada (2026-W46) -> rechazo atómico
+        with self.assertRaises(HTTPException) as ctx_closed:
+            perform_update_movement(self.conn, mov_id, MovementUpdate(
+                date="2026-11-10",
+                amount=10000.0,
+                concept="Adelanto viernes",
+                category="Adelanto",
+                fund_source="CAJA",
+                related_entity_type="EMPLEADO",
+                related_entity_id=ariel_id,
+                reason="Mover a semana cerrada",
+                user="Administrador"
+            ))
+        self.assertEqual(ctx_closed.exception.status_code, 400)
+
+        # Verificar que no persistió ningún cambio parcial
+        cursor.execute("SELECT week_id, date FROM movements WHERE id = ?", (mov_id,))
+        unchanged = cursor.fetchone()
+        self.assertEqual(unchanged["week_id"], week1_id)
+        self.assertEqual(unchanged["date"], "2026-11-20")
+
+        # Mover a Semana 2 abierta (2026-11-24) -> éxito y recálculo en ambas semanas
+        res = perform_update_movement(self.conn, mov_id, MovementUpdate(
+            date="2026-11-24",
+            amount=15000.0,
+            concept="Adelanto trasladado a W48",
+            category="Adelanto",
+            fund_source="CAJA",
+            related_entity_type="EMPLEADO",
+            related_entity_id=ariel_id,
+            reason="Corresponde a la semana siguiente",
+            user="Operador"
+        ))
+        self.conn.commit()
+
+        self.assertTrue(res["moved_week"])
+        self.assertEqual(res["new_week_id"], week2_id)
+        self.assertEqual(calculate_week_cash_balance(self.conn, week1_id)["total_expenses"], 0.0)
+        self.assertEqual(calculate_week_cash_balance(self.conn, week2_id)["current_cash"], 35000.0)
+
+        cursor.execute("SELECT advances_total, net_to_pay, remaining_debt FROM liquidations WHERE week_id = ? AND employee_id = ?", (week1_id, ariel_id))
+        w1_liq = cursor.fetchone()
+        self.assertEqual(w1_liq["advances_total"], 0.0)
+        self.assertEqual(w1_liq["net_to_pay"], 160000.0)
+        cursor.execute("SELECT advances_total, previous_debt, net_to_pay FROM liquidations WHERE week_id = ? AND employee_id = ?", (week2_id, ariel_id))
+        w2_liq = cursor.fetchone()
+        self.assertEqual(w2_liq["advances_total"], 15000.0)
+        self.assertEqual(w2_liq["previous_debt"], 160000.0)
+        # Base 160.000 + Deuda previa recalculada 160.000 - Adelanto trasladado 15.000 = 305.000
+        self.assertEqual(w2_liq["net_to_pay"], 305000.0)
+
+    def test_rf14_restrictions_and_duplicate_exclusion(self):
+        """RF-14: Rechaza anulados, semanas cerradas, pagos/extracciones vinculados, y excluye propio ID en duplicados."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM weeks WHERE week_code = '2026-W47'")
+        week_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Ariel'")
+        ariel_id = cursor.fetchone()["id"]
+
+        # 1. Movimiento normal activo
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source)
+            VALUES (?, '2026-11-16', 'INGRESO', 80000.0, 'Venta mostrador', 'Ingreso diario', 'CAJA')
+        """, (week_id,))
+        active_id = cursor.lastrowid
+
+        # Chequeo de duplicado excluyendo el propio movimiento no debe dar falso positivo
+        dup_self = perform_check_duplicate(self.conn, MovementCreate(
+            week_id=week_id, date="2026-11-16", type="INGRESO", amount=80000.0,
+            concept="Venta mostrador", category="Ingreso diario", fund_source="CAJA",
+            exclude_movement_id=active_id
+        ))
+        self.assertFalse(dup_self["has_potential_duplicate"])
+
+        # Si existe otro igual, sí debe advertir
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source)
+            VALUES (?, '2026-11-16', 'INGRESO', 80000.0, 'Venta mostrador', 'Ingreso diario', 'CAJA')
+        """, (week_id,))
+        dup_other = perform_check_duplicate(self.conn, MovementCreate(
+            week_id=week_id, date="2026-11-16", type="INGRESO", amount=80000.0,
+            concept="Venta mostrador", category="Ingreso diario", fund_source="CAJA",
+            exclude_movement_id=active_id
+        ))
+        self.assertTrue(dup_other["has_potential_duplicate"])
+
+        # 2. Motivo vacío o menor a 3 caracteres
+        with self.assertRaises(HTTPException):
+            perform_update_movement(self.conn, active_id, MovementUpdate(
+                date="2026-11-16", amount=85000.0, concept="Venta", category="Ingreso diario",
+                fund_source="CAJA", reason="   ", user="Admin"
+            ))
+
+        # 3. Movimiento anulado
+        cursor.execute("UPDATE movements SET is_cancelled = 1 WHERE id = ?", (active_id,))
+        with self.assertRaises(HTTPException) as ctx_canc:
+            perform_update_movement(self.conn, active_id, MovementUpdate(
+                date="2026-11-16", amount=85000.0, concept="Venta", category="Ingreso diario",
+                fund_source="CAJA", reason="Intento sobre anulado", user="Admin"
+            ))
+        self.assertEqual(ctx_canc.exception.status_code, 400)
+
+        # 4. Movimiento vinculado a pago salarial
+        cursor.execute("""
+            INSERT INTO liquidations (week_id, employee_id, base_salary, net_to_pay, remaining_debt)
+            VALUES (?, ?, 160000.0, 160000.0, 160000.0)
+        """, (week_id, ariel_id))
+        liq_id = cursor.lastrowid
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source, related_entity_type, related_entity_id)
+            VALUES (?, '2026-11-19', 'EGRESO', 50000.0, 'Pago de sueldo - Ariel', 'Pago semanal', 'CAJA', 'EMPLEADO', ?)
+        """, (week_id, ariel_id))
+        pay_mov_id = cursor.lastrowid
+        cursor.execute("""
+            INSERT INTO salary_payments (liquidation_id, week_id, employee_id, date, amount, fund_source, movement_id)
+            VALUES (?, ?, ?, '2026-11-19', 50000.0, 'CAJA', ?)
+        """, (liq_id, week_id, ariel_id, pay_mov_id))
+
+        with self.assertRaises(HTTPException) as ctx_pay:
+            perform_update_movement(self.conn, pay_mov_id, MovementUpdate(
+                date="2026-11-19", amount=60000.0, concept="Pago editado", category="Pago semanal",
+                fund_source="CAJA", related_entity_type="EMPLEADO", related_entity_id=ariel_id,
+                reason="Editar pago desde caja", user="Admin"
+            ))
+        self.assertIn("pago salarial", ctx_pay.exception.detail.lower())
+
+        # 5. Movimiento vinculado a extracción de caja
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source)
+            VALUES (?, '2026-11-19', 'EGRESO', 30000.0, 'Extracción parcial', 'Extracción', 'CAJA')
+        """, (week_id,))
+        ext_mov_id = cursor.lastrowid
+        cursor.execute("""
+            INSERT INTO cash_extractions (week_id, date, extraction_type, amount, destination, movement_id)
+            VALUES (?, '2026-11-19', 'PARCIAL', 30000.0, 'Dueño', ?)
+        """, (week_id, ext_mov_id))
+
+        with self.assertRaises(HTTPException) as ctx_ext:
+            perform_update_movement(self.conn, ext_mov_id, MovementUpdate(
+                date="2026-11-19", amount=20000.0, concept="Extracción editada", category="Extracción",
+                fund_source="CAJA", reason="Editar extracción desde caja", user="Admin"
+            ))
+        self.assertIn("extracción", ctx_ext.exception.detail.lower())
+
+        # 6. Movimiento activo en semana cerrada
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source)
+            VALUES (?, '2026-11-16', 'INGRESO', 10000.0, 'Ingreso editable', 'Ingreso diario', 'CAJA')
+        """, (week_id,))
+        mov_closed_id = cursor.lastrowid
+        cursor.execute("UPDATE weeks SET status = 'CLOSED' WHERE id = ?", (week_id,))
+
+        with self.assertRaises(HTTPException) as ctx_wclosed:
+            perform_update_movement(self.conn, mov_closed_id, MovementUpdate(
+                date="2026-11-16", amount=12000.0, concept="Ingreso editado", category="Ingreso diario",
+                fund_source="CAJA", reason="Editar en semana cerrada", user="Admin"
+            ))
+        self.assertIn("cerrada", ctx_wclosed.exception.detail.lower())
 
 if __name__ == "__main__":
     unittest.main()

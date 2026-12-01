@@ -64,7 +64,7 @@ export const createMovement = (data: any) =>
   fetchJson<{ id: number; message: string }>('/movements', { method: 'POST', body: JSON.stringify(data) });
 
 export const updateMovement = (id: number, data: any) =>
-  fetchJson<{ message: string }>(`/movements/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  fetchJson<{ message: string; movement?: Movement; moved_week?: boolean; old_week_id?: number; new_week_id?: number }>(`/movements/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 
 export const cancelMovement = (id: number, data: { user: string; reason: string }) =>
   fetchJson<{ message: string }>(`/movements/${id}/cancel`, { method: 'POST', body: JSON.stringify(data) });

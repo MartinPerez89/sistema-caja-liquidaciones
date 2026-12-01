@@ -3,6 +3,7 @@ import { Week, Movement, Employee } from '../types';
 import {
   getMovements,
   createMovement,
+  updateMovement,
   cancelMovement,
   checkDuplicateMovement,
   getCategories,
@@ -17,11 +18,13 @@ import {
   AlertTriangle,
   Filter,
   Ban,
+  Edit2,
   Clock,
   ArrowUpRight,
   ArrowDownLeft,
   Info,
-  CheckCircle2
+  CheckCircle2,
+  X
 } from 'lucide-react';
 
 interface CashRegisterViewProps {
@@ -46,8 +49,12 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
   const [filterFundSource, setFilterFundSource] = useState<string>('ALL');
   const [showCancelled, setShowCancelled] = useState<boolean>(false);
 
-  // Formulario nuevo movimiento
+  // Formulario alta / edición de movimiento
   const [showModal, setShowModal] = useState(false);
+  const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
+  const [editingMovement, setEditingMovement] = useState<Movement | null>(null);
+  const [editReason, setEditReason] = useState('');
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
   const [formData, setFormData] = useState({
     date: getTodayDate(),
     type: 'EGRESO' as 'INGRESO' | 'EGRESO',
@@ -94,6 +101,9 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
 
   const handleOpenModal = (defaultType: 'INGRESO' | 'EGRESO') => {
     const defaultCat = defaultType === 'INGRESO' ? 'Ingreso diario' : 'Compra';
+    setModalMode('create');
+    setEditingMovement(null);
+    setEditReason('');
     setFormData({
       date: getTodayDate(),
       type: defaultType,
@@ -110,21 +120,65 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
     setShowModal(true);
   };
 
-  const handleCheckDuplicate = async () => {
-    const amountNum = parseCurrencyInput(formData.amount);
-    if (!currentWeek || !amountNum || !formData.concept) return;
-    const checkPayload = {
+  const handleOpenEditModal = (m: Movement) => {
+    if (currentWeek?.status === 'CLOSED') {
+      alert('No se pueden editar movimientos en una semana cerrada. Reabra la semana primero.');
+      return;
+    }
+    if (m.is_cancelled === 1) {
+      alert('No se puede editar un movimiento anulado.');
+      return;
+    }
+    if (m.linked_payment_id) {
+      alert('Este movimiento fue generado por un pago salarial. Corríjalo desde la sección Pagos o mediante anulación y nueva carga.');
+      return;
+    }
+    if (m.linked_extraction_id) {
+      alert('Este movimiento fue generado por una extracción de caja. Corríjalo desde la sección Cierre o mediante anulación y nueva carga.');
+      return;
+    }
+
+    setModalMode('edit');
+    setEditingMovement(m);
+    setEditReason('');
+    setFormData({
+      date: m.date,
+      type: m.type,
+      amount: formatCurrencyInput(m.amount),
+      category: m.category,
+      concept: m.concept,
+      fund_source: m.fund_source,
+      related_entity_type: (m.related_entity_type as 'EMPLEADO' | 'PROVEEDOR' | 'OTRO') || 'OTRO',
+      related_entity_id: m.related_entity_id ? String(m.related_entity_id) : '',
+      notes: m.notes || '',
+    });
+    setDuplicateWarning(null);
+    setConfirmDuplicateProceed(false);
+    setShowModal(true);
+  };
+
+  const buildDuplicatePayload = (amountNum: number) => {
+    if (!currentWeek) return null;
+    return {
       week_id: currentWeek.id,
       date: formData.date,
       type: formData.type,
       amount: amountNum,
-      concept: formData.concept,
+      concept: formData.concept.trim(),
       category: formData.category,
       fund_source: formData.fund_source,
       related_entity_type: formData.related_entity_type === 'OTRO' ? null : formData.related_entity_type,
       related_entity_id: formData.related_entity_id ? Number(formData.related_entity_id) : null,
       user: userRole,
+      exclude_movement_id: modalMode === 'edit' && editingMovement ? editingMovement.id : undefined,
     };
+  };
+
+  const handleCheckDuplicate = async () => {
+    const amountNum = parseCurrencyInput(formData.amount);
+    if (!currentWeek || !amountNum || !formData.concept.trim()) return;
+    const checkPayload = buildDuplicatePayload(amountNum);
+    if (!checkPayload) return;
     try {
       const res = await checkDuplicateMovement(checkPayload);
       if (res.has_potential_duplicate) {
@@ -149,6 +203,14 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
       alert('Por favor ingrese un concepto descriptivo');
       return;
     }
+    if (formData.related_entity_type === 'EMPLEADO' && !formData.related_entity_id) {
+      alert('Debe seleccionar el empleado asociado al movimiento');
+      return;
+    }
+    if (modalMode === 'edit' && editReason.trim().length < 3) {
+      alert('El motivo de la modificación es obligatorio (mínimo 3 caracteres) para conservar la auditoría (RF-14, RN-10)');
+      return;
+    }
 
     // Si hay advertencia de duplicado y no confirmó aún:
     if (duplicateWarning && !confirmDuplicateProceed) {
@@ -156,20 +218,62 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
       return;
     }
 
+    // Verificación previa al envío por si no hubo blur previo
+    if (!duplicateWarning && !confirmDuplicateProceed) {
+      const checkPayload = buildDuplicatePayload(amountNum);
+      if (checkPayload) {
+        try {
+          const dupRes = await checkDuplicateMovement(checkPayload);
+          if (dupRes.has_potential_duplicate) {
+            setDuplicateWarning(dupRes.duplicates);
+            setConfirmDuplicateProceed(true);
+            return;
+          }
+        } catch (e) {
+          // Ignorar chequeo silencioso
+        }
+      }
+    }
+
     try {
-      await createMovement({
-        week_id: currentWeek.id,
-        date: formData.date,
-        type: formData.type,
-        amount: amountNum,
-        concept: formData.concept.trim(),
-        category: formData.category,
-        fund_source: formData.fund_source,
-        related_entity_type: formData.related_entity_type === 'OTRO' ? null : formData.related_entity_type,
-        related_entity_id: formData.related_entity_id ? Number(formData.related_entity_id) : null,
-        notes: formData.notes,
-        user: userRole,
-      });
+      const relType = formData.related_entity_type === 'OTRO' ? null : formData.related_entity_type;
+      const relId =
+        formData.related_entity_type === 'EMPLEADO' && formData.related_entity_id
+          ? Number(formData.related_entity_id)
+          : null;
+
+      if (modalMode === 'edit' && editingMovement) {
+        const res = await updateMovement(editingMovement.id, {
+          date: formData.date,
+          amount: amountNum,
+          concept: formData.concept.trim(),
+          category: formData.category,
+          fund_source: formData.fund_source,
+          related_entity_type: relType,
+          related_entity_id: relId,
+          notes: formData.notes,
+          reason: editReason.trim(),
+          user: userRole,
+        });
+        setStatusBanner({
+          type: res.moved_week ? 'info' : 'success',
+          message: res.message,
+        });
+      } else {
+        await createMovement({
+          week_id: currentWeek.id,
+          date: formData.date,
+          type: formData.type,
+          amount: amountNum,
+          concept: formData.concept.trim(),
+          category: formData.category,
+          fund_source: formData.fund_source,
+          related_entity_type: relType,
+          related_entity_id: relId,
+          notes: formData.notes,
+          user: userRole,
+        });
+      }
       setShowModal(false);
       onRefreshWeek();
       loadData();
@@ -238,6 +342,34 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Aviso de resultado de edición / traslado */}
+      {statusBanner && (
+        <div
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-xs ${
+            statusBanner.type === 'info'
+              ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/60 text-blue-900 dark:text-blue-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+          }`}
+        >
+          <div className="flex items-center space-x-2">
+            {statusBanner.type === 'info' ? (
+              <Info className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            )}
+            <span className="font-medium">{statusBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            title="Cerrar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Filtros */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center gap-3 text-xs transition-colors">
@@ -321,6 +453,18 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
               ) : (
                 filteredMovements.map((m) => {
                   const isAnulado = m.is_cancelled === 1;
+                  const isWeekClosed = currentWeek?.status === 'CLOSED';
+                  const isLinkedPayment = Boolean(m.linked_payment_id);
+                  const isLinkedExtraction = Boolean(m.linked_extraction_id);
+                  const isLinked = isLinkedPayment || isLinkedExtraction;
+                  const canEdit = !isAnulado && !isWeekClosed && !isLinked;
+                  const editDisabledTitle = isWeekClosed
+                    ? 'Semana cerrada: reabra la semana para editar'
+                    : isLinkedPayment
+                    ? 'Generado por pago salarial: corrija desde Pagos o mediante anulación y nueva carga'
+                    : isLinkedExtraction
+                    ? 'Generado por extracción de caja: corrija desde Cierre o mediante anulación y nueva carga'
+                    : 'Editar movimiento';
                   return (
                     <tr
                       key={m.id}
@@ -350,6 +494,18 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                         {m.employee_name && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             Empleado: <span className="font-medium text-slate-700 dark:text-slate-300">{m.employee_name}</span>
+                          </div>
+                        )}
+                        {!m.employee_name && m.related_entity_type === 'PROVEEDOR' && (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Entidad: <span className="font-medium text-slate-700 dark:text-slate-300">Proveedor</span>
+                          </div>
+                        )}
+                        {isLinked && (
+                          <div className="text-[10px] text-amber-700 dark:text-amber-400 mt-0.5">
+                            {isLinkedPayment
+                              ? 'Vinculado a Pago Salarial (corregir desde Pagos o mediante anulación y nueva carga)'
+                              : 'Vinculado a Extracción de Caja (corregir desde Cierre o mediante anulación y nueva carga)'}
                           </div>
                         )}
                         {isAnulado && m.cancelled_reason && (
@@ -383,18 +539,32 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         {!isAnulado && (
-                          <button
-                            onClick={() => {
-                              setMovementToCancel(m);
-                              setCancelReason('');
-                              setCancelModalOpen(true);
-                            }}
-                            disabled={currentWeek?.status === 'CLOSED'}
-                            title="Anular movimiento conservando trazabilidad"
-                            className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors disabled:opacity-30 cursor-pointer"
-                          >
-                            <Ban className="w-4 h-4" />
-                          </button>
+                          <div className="inline-flex items-center justify-center space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(m)}
+                              disabled={!canEdit}
+                              title={editDisabledTitle}
+                              aria-label={`Editar movimiento ${m.id}`}
+                              className="p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovementToCancel(m);
+                                setCancelReason('');
+                                setCancelModalOpen(true);
+                              }}
+                              disabled={isWeekClosed}
+                              title={isWeekClosed ? 'Semana cerrada: reabra la semana para anular' : 'Anular movimiento conservando trazabilidad'}
+                              aria-label={`Anular movimiento ${m.id}`}
+                              className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Ban className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -406,15 +576,30 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
         </div>
       </div>
 
-      {/* Modal Alta de Movimiento */}
+      {/* Modal Alta / Edición de Movimiento */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in duration-150">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-              Registrar {formData.type === 'INGRESO' ? 'Ingreso' : 'Egreso'} de Fondos
-            </h3>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in duration-150 max-h-[95vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {modalMode === 'edit' && editingMovement
+                  ? `Editar Movimiento #${editingMovement.id}`
+                  : `Registrar ${formData.type === 'INGRESO' ? 'Ingreso' : 'Egreso'} de Fondos`}
+              </h3>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                  formData.type === 'INGRESO'
+                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40'
+                    : 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40'
+                }`}
+              >
+                {formData.type} {modalMode === 'edit' ? '(fijo)' : ''}
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-              Complete los datos del movimiento. Se validará contra duplicados (RF-01).
+              {modalMode === 'edit'
+                ? 'Modifique los datos necesarios. El tipo y el identificador no cambian, y la modificación quedará en la bitácora.'
+                : 'Complete los datos del movimiento. Se validará contra duplicados (RF-01).'}
             </p>
 
             <form onSubmit={handleSubmitMovement} className="space-y-4 text-xs">
@@ -422,13 +607,19 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="block text-slate-700 dark:text-slate-300 font-semibold">Fecha</label>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">Predeterminada hoy (editable)</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      {modalMode === 'edit' ? 'Reasigna semana si cambia' : 'Predeterminada hoy (editable)'}
+                    </span>
                   </div>
                   <input
                     type="date"
                     required
                     value={formData.date}
-                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                    onChange={(e) => {
+                      setFormData({ ...formData, date: e.target.value });
+                      setDuplicateWarning(null);
+                      setConfirmDuplicateProceed(false);
+                    }}
                     className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg p-2 focus:ring-2 focus:ring-emerald-500 font-medium text-slate-800 dark:text-slate-100"
                   />
                 </div>
@@ -442,7 +633,11 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                       required
                       placeholder="0"
                       value={formData.amount}
-                      onChange={(e) => setFormData({ ...formData, amount: formatCurrencyInput(e.target.value) })}
+                      onChange={(e) => {
+                        setFormData({ ...formData, amount: formatCurrencyInput(e.target.value) });
+                        setDuplicateWarning(null);
+                        setConfirmDuplicateProceed(false);
+                      }}
                       onBlur={handleCheckDuplicate}
                       className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg p-2 pl-7 font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
                     />
@@ -457,7 +652,11 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                   required
                   placeholder="Ej: Pago a proveedor de insumos, Adelanto Ariel..."
                   value={formData.concept}
-                  onChange={(e) => setFormData({ ...formData, concept: e.target.value })}
+                  onChange={(e) => {
+                    setFormData({ ...formData, concept: e.target.value });
+                    setDuplicateWarning(null);
+                    setConfirmDuplicateProceed(false);
+                  }}
                   onBlur={handleCheckDuplicate}
                   className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg p-2 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-emerald-500"
                 />
@@ -468,7 +667,20 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Categoría</label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      const isEmpCat = nextCat === 'Adelanto' || nextCat.includes('Pago');
+                      setFormData((prev) => ({
+                        ...prev,
+                        category: nextCat,
+                        related_entity_type: isEmpCat
+                          ? 'EMPLEADO'
+                          : prev.related_entity_type === 'EMPLEADO'
+                          ? 'OTRO'
+                          : prev.related_entity_type,
+                        related_entity_id: isEmpCat ? prev.related_entity_id : '',
+                      }));
+                    }}
                     className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-lg p-2 focus:ring-2 focus:ring-emerald-500"
                   >
                     {categories
@@ -499,32 +711,61 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                 </div>
               </div>
 
-              {/* Si es adelanto o pago, vincular empleado */}
-              {(formData.category === 'Adelanto' || formData.category.includes('Pago')) && (
+              {/* Entidad relacionada editable (RF-14) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                    Empleado Asociado
+                    Entidad Relacionada
                   </label>
                   <select
-                    value={formData.related_entity_id}
-                    onChange={(e) =>
+                    value={formData.related_entity_type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'EMPLEADO' | 'PROVEEDOR' | 'OTRO';
                       setFormData({
                         ...formData,
-                        related_entity_type: 'EMPLEADO',
-                        related_entity_id: e.target.value,
-                      })
-                    }
+                        related_entity_type: nextType,
+                        related_entity_id: nextType === 'EMPLEADO' ? formData.related_entity_id : '',
+                      });
+                      setDuplicateWarning(null);
+                      setConfirmDuplicateProceed(false);
+                    }}
                     className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-lg p-2 focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="">Seleccione empleado...</option>
-                    {employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.name} (Sueldo: {formatARS(emp.weekly_salary)})
-                      </option>
-                    ))}
+                    <option value="OTRO">Ninguna / Otro</option>
+                    <option value="EMPLEADO">Empleado</option>
+                    <option value="PROVEEDOR">Proveedor</option>
                   </select>
                 </div>
-              )}
+
+                {formData.related_entity_type === 'EMPLEADO' && (
+                  <div>
+                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
+                      Empleado Asociado
+                    </label>
+                    <select
+                      required
+                      value={formData.related_entity_id}
+                      onChange={(e) => {
+                        setFormData({
+                          ...formData,
+                          related_entity_type: 'EMPLEADO',
+                          related_entity_id: e.target.value,
+                        });
+                        setDuplicateWarning(null);
+                        setConfirmDuplicateProceed(false);
+                      }}
+                      className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-lg p-2 focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="">Seleccione empleado...</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} (Sueldo: {formatARS(emp.weekly_salary)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Observaciones</label>
@@ -537,6 +778,24 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                 />
               </div>
 
+              {/* Motivo obligatorio en edición (RF-14, RN-10) */}
+              {modalMode === 'edit' && (
+                <div>
+                  <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
+                    Motivo de la modificación (Obligatorio para auditoría)
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    minLength={3}
+                    placeholder="Ej: Corrección de importe cargado, ajuste de categoría o fecha..."
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    className="w-full border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 rounded-lg p-2 focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+
               {/* Alerta de Duplicado (RF-01) */}
               {duplicateWarning && (
                 <div className="bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700/60 rounded-lg p-3 text-amber-900 dark:text-amber-200 flex items-start space-x-2">
@@ -544,10 +803,10 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                   <div>
                     <h5 className="font-bold">Advertencia de posible duplicado (RF-01)</h5>
                     <p className="text-[11px] mt-0.5">
-                      Existe ya un movimiento en la misma fecha ({formData.date}) por importe de {formatARS(parseCurrencyInput(formData.amount))}.
+                      Existe ya otro movimiento en la misma fecha ({formData.date}) por importe de {formatARS(parseCurrencyInput(formData.amount))}.
                     </p>
                     <p className="text-[11px] font-semibold mt-1">
-                      ¿Confirma que desea registrar este movimiento duplicado?
+                      ¿Confirma que desea guardar este movimiento duplicado?
                     </p>
                   </div>
                 </div>
@@ -566,10 +825,16 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                   className={`px-4 py-2 rounded-lg text-white font-bold transition-colors cursor-pointer ${
                     duplicateWarning && !confirmDuplicateProceed
                       ? 'bg-amber-600 hover:bg-amber-700'
+                      : modalMode === 'edit'
+                      ? 'bg-blue-600 hover:bg-blue-700'
                       : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
                 >
-                  {duplicateWarning && !confirmDuplicateProceed ? 'Revisar / Continuar' : 'Guardar Movimiento'}
+                  {duplicateWarning && !confirmDuplicateProceed
+                    ? 'Revisar / Continuar'
+                    : modalMode === 'edit'
+                    ? 'Guardar Cambios'
+                    : 'Guardar Movimiento'}
                 </button>
               </div>
             </form>
