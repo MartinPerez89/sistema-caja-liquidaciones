@@ -7,8 +7,9 @@ from decimal import Decimal
 # Test database in-memory or temp file
 from fastapi import HTTPException
 from backend.database import init_db
-from backend.models import MovementCreate, MovementUpdate
-from backend.routes.movements import perform_update_movement, perform_check_duplicate
+from backend.models import MovementCreate, MovementUpdate, MovementCancel, ShiftCoverageCreate
+from backend.routes.movements import perform_update_movement, perform_check_duplicate, perform_cancel_movement
+from backend.routes.coverages import perform_create_shift_coverage
 from backend.rules_engine import (
     calculate_week_cash_balance,
     calculate_employee_weekly_liquidation,
@@ -563,6 +564,80 @@ class TestBusinessRules(unittest.TestCase):
                 fund_source="CAJA", reason="Editar en semana cerrada", user="Admin"
             ))
         self.assertIn("cerrada", ctx_wclosed.exception.detail.lower())
+
+    def test_consistency_cancel_movement_and_coverage_attendance_sync(self):
+        """Consistencia: anulación respeta semana cerrada y pagos vinculados; cobertura actualiza TRABAJADO a AUSENCIA sin duplicar."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM weeks WHERE week_code = '2026-W47'")
+        week_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Ariel'")
+        ariel_id = cursor.fetchone()["id"]
+        cursor.execute("SELECT id FROM employees WHERE name = 'Erica'")
+        erica_id = cursor.fetchone()["id"]
+
+        # 1. Cobertura cuando Erica ya tenía TRABAJADO guardado ese día -> debe pasar a AUSENCIA con descuento $42.000
+        cursor.execute("""
+            INSERT INTO attendance (week_id, employee_id, date, status, discount_amount)
+            VALUES (?, ?, '2026-11-16', 'TRABAJADO', 0.0)
+        """, (week_id, erica_id))
+        self.conn.commit()
+
+        perform_create_shift_coverage(self.conn, ShiftCoverageCreate(
+            week_id=week_id,
+            date="2026-11-16",
+            absent_employee_id=erica_id,
+            covering_employee_id=ariel_id,
+            absent_discount=42000.0,
+            covering_addition=38500.0,
+            user="Operador"
+        ))
+        self.conn.commit()
+
+        erica_liq = calculate_employee_weekly_liquidation(self.conn, week_id, erica_id)
+        ariel_liq = calculate_employee_weekly_liquidation(self.conn, week_id, ariel_id)
+        self.assertEqual(erica_liq["absent_discount_total"], 42000.0)
+        self.assertEqual(erica_liq["net_to_pay"], 168000.0)
+        self.assertEqual(ariel_liq["coverage_addition_total"], 38500.0)
+        self.assertEqual(ariel_liq["net_to_pay"], 198500.0)
+
+        # Rechazar cobertura con misma persona
+        with self.assertRaises(HTTPException):
+            perform_create_shift_coverage(self.conn, ShiftCoverageCreate(
+                week_id=week_id,
+                date="2026-11-17",
+                absent_employee_id=erica_id,
+                covering_employee_id=erica_id,
+                user="Operador"
+            ))
+
+        # 2. Rechazar anulación directa de movimiento vinculado a pago salarial
+        cursor.execute("SELECT id FROM liquidations WHERE week_id = ? AND employee_id = ?", (week_id, ariel_id))
+        liq_id = cursor.fetchone()["id"]
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source, related_entity_type, related_entity_id)
+            VALUES (?, '2026-11-19', 'EGRESO', 50000.0, 'Pago de sueldo - Ariel', 'Pago semanal', 'CAJA', 'EMPLEADO', ?)
+        """, (week_id, ariel_id))
+        pay_mov_id = cursor.lastrowid
+        cursor.execute("""
+            INSERT INTO salary_payments (liquidation_id, week_id, employee_id, date, amount, fund_source, movement_id)
+            VALUES (?, ?, ?, '2026-11-19', 50000.0, 'CAJA', ?)
+        """, (liq_id, week_id, ariel_id, pay_mov_id))
+
+        with self.assertRaises(HTTPException) as ctx_cancel_pay:
+            perform_cancel_movement(self.conn, pay_mov_id, MovementCancel(reason="Anular pago desde caja", user="Admin"))
+        self.assertIn("pago salarial", ctx_cancel_pay.exception.detail.lower())
+
+        # 3. Rechazar anulación de movimiento en semana cerrada
+        cursor.execute("""
+            INSERT INTO movements (week_id, date, type, amount, concept, category, fund_source)
+            VALUES (?, '2026-11-16', 'INGRESO', 10000.0, 'Venta', 'Ingreso diario', 'CAJA')
+        """, (week_id,))
+        mov_id = cursor.lastrowid
+        cursor.execute("UPDATE weeks SET status = 'CLOSED' WHERE id = ?", (week_id,))
+
+        with self.assertRaises(HTTPException) as ctx_cancel_closed:
+            perform_cancel_movement(self.conn, mov_id, MovementCancel(reason="Anular en cerrada", user="Admin"))
+        self.assertIn("cerrada", ctx_cancel_closed.exception.detail.lower())
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,13 +6,9 @@ import {
   formatARS
 } from '../api';
 import {
-  Calculator,
   CheckCircle2,
   Copy,
   DollarSign,
-  AlertCircle,
-  Clock,
-  ArrowRight,
   ShieldCheck,
   Check
 } from 'lucide-react';
@@ -89,12 +85,12 @@ export const LiquidationsView: React.FC<LiquidationsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center space-x-3 text-xs">
-          <div className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-lg text-right">
+        <div className="flex flex-wrap sm:flex-nowrap items-stretch sm:items-center gap-2 sm:gap-3 text-xs w-full sm:w-auto">
+          <div className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-lg text-left sm:text-right flex-1 sm:flex-initial">
             <span className="text-slate-500 dark:text-slate-400 block text-[10px] uppercase font-semibold">Total a Pagar Semana</span>
             <span className="text-sm font-black text-slate-900 dark:text-white">{formatARS(totals.net)}</span>
           </div>
-          <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 px-3 py-1.5 rounded-lg text-right">
+          <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/50 px-3 py-1.5 rounded-lg text-left sm:text-right flex-1 sm:flex-initial">
             <span className="text-amber-700 dark:text-amber-400 block text-[10px] uppercase font-semibold">Pendiente de Pago</span>
             <span className="text-sm font-black text-amber-900 dark:text-amber-200">{formatARS(totals.remaining)}</span>
           </div>
@@ -105,25 +101,25 @@ export const LiquidationsView: React.FC<LiquidationsViewProps> = ({
       {jointLine && (
         <div className="bg-gradient-to-r from-purple-950 via-slate-900 to-purple-950 rounded-xl p-4 text-white border border-purple-800/40 shadow-sm">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <div>
-              <span className="text-[10px] uppercase tracking-wider font-extrabold text-purple-300 bg-purple-900/60 px-2 py-0.5 rounded border border-purple-700/50">
+            <div className="min-w-0">
+              <span className="inline-block text-[10px] uppercase tracking-wider font-extrabold text-purple-300 bg-purple-900/60 px-2 py-0.5 rounded border border-purple-700/50">
                 Fila Conjunta — Consulta Rápida Ariel & Erica (RF-07)
               </span>
-              <div className="mt-2 text-sm font-semibold text-slate-100 flex flex-wrap gap-x-4 gap-y-1">
+              <div className="mt-2 text-xs sm:text-sm font-semibold text-slate-100 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 sm:gap-x-3 sm:gap-y-1">
                 <span>
                   <strong>Ariel:</strong> Neto {formatARS(jointLine.ariel_net)} | Pagado {formatARS(jointLine.ariel_paid)} | Pendiente{' '}
                   <span className={jointLine.ariel_remaining > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400'}>
                     {formatARS(jointLine.ariel_remaining)}
                   </span>
                 </span>
-                <span className="text-purple-400">|</span>
+                <span className="hidden sm:inline text-purple-400">|</span>
                 <span>
                   <strong>Erica:</strong> Neto {formatARS(jointLine.erica_net)} | Pagado {formatARS(jointLine.erica_paid)} | Pendiente{' '}
                   <span className={jointLine.erica_remaining > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400'}>
                     {formatARS(jointLine.erica_remaining)}
                   </span>
                 </span>
-                <span className="text-purple-400">|</span>
+                <span className="hidden sm:inline text-purple-400">|</span>
                 <span className="text-purple-200">
                   <strong>Total Conjunto:</strong> {formatARS(jointLine.combined_net)}
                 </span>
@@ -132,7 +128,7 @@ export const LiquidationsView: React.FC<LiquidationsViewProps> = ({
 
             <button
               onClick={handleCopyJointLine}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-purple-800 hover:bg-purple-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm shrink-0 cursor-pointer"
+              className="flex items-center justify-center space-x-1.5 px-3 py-1.5 bg-purple-800 hover:bg-purple-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm shrink-0 w-full sm:w-auto cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? '¡Copiado!' : 'Copiar Resumen'}</span>
@@ -150,11 +146,11 @@ export const LiquidationsView: React.FC<LiquidationsViewProps> = ({
           return (
             <div
               key={liq.employee_id}
-              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 flex flex-col justify-between space-y-5 transition-colors"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-6 flex flex-col justify-between space-y-5 transition-colors"
             >
               <div>
                 {/* Cabecera del empleado */}
-                <div className="flex justify-between items-start pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap justify-between items-start gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
                   <div>
                     <h3 className="text-xl font-black text-slate-900 dark:text-white">{liq.employee_name}</h3>
                     <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">

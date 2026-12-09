@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException
 from typing import List, Dict, Any, Optional
 from ..database import get_db
 from ..models import CashExtractionCreate
-from ..rules_engine import log_audit, round_money, calculate_week_cash_balance
+from ..rules_engine import log_audit, round_money, calculate_week_cash_balance, format_ars_py
 
 router = APIRouter(prefix="/api/extractions", tags=["extractions"])
 
@@ -15,6 +15,7 @@ def list_extractions(week_id: int):
             FROM cash_extractions ce
             JOIN movements m ON ce.movement_id = m.id
             WHERE ce.week_id = ?
+              AND m.is_cancelled = 0
             ORDER BY ce.date DESC, ce.id DESC
         """, (week_id,))
         return [dict(r) for r in cursor.fetchall()]
@@ -37,6 +38,10 @@ def create_extraction(payload: CashExtractionCreate):
         if week["status"] == "CLOSED":
             raise HTTPException(status_code=400, detail="No se pueden registrar extracciones en una semana cerrada")
 
+        destination_clean = (payload.destination or "").strip()
+        if not destination_clean:
+            raise HTTPException(status_code=400, detail="Debe indicar el destino de la extracción")
+
         cash_info = calculate_week_cash_balance(conn, payload.week_id)
         current_cash = cash_info["current_cash"]
 
@@ -44,14 +49,17 @@ def create_extraction(payload: CashExtractionCreate):
             if current_cash <= 0:
                 raise HTTPException(status_code=400, detail="No hay saldo positivo disponible en caja para realizar una extracción total")
             extraction_amount = current_cash
-            concept_str = f"Extracción total de caja - Destino: {payload.destination}"
+            concept_str = f"Extracción total de caja - Destino: {destination_clean}"
         else:
             if payload.amount <= 0:
                 raise HTTPException(status_code=400, detail="El importe de la extracción parcial debe ser mayor a cero")
-            if payload.amount > current_cash:
-                raise HTTPException(status_code=400, detail=f"Importe solicitado (${payload.amount:,.2f}) supera el saldo actual en caja (${current_cash:,.2f})")
+            if round_money(payload.amount) > current_cash:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Importe solicitado ({format_ars_py(payload.amount)}) supera el saldo actual en caja ({format_ars_py(current_cash)})"
+                )
             extraction_amount = round_money(payload.amount)
-            concept_str = f"Extracción parcial de caja - Destino: {payload.destination}"
+            concept_str = f"Extracción parcial de caja - Destino: {destination_clean}"
 
         # 1. Registrar egreso en caja
         cursor.execute("""

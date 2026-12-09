@@ -8,6 +8,13 @@ def round_money(val: float | Decimal) -> float:
     d = Decimal(str(val))
     return float(d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
+def format_ars_py(amount: float | Decimal) -> str:
+    """Formats amount in Argentine Pesos style: $160.000,00"""
+    val = round_money(amount)
+    sign = "-" if val < 0 else ""
+    formatted = f"{abs(val):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    return f"{sign}${formatted}"
+
 def get_employee_daily_value(conn: sqlite3.Connection, employee_id: int, on_date: Optional[str] = None) -> float:
     """Calculates daily value = weekly_salary / reference_days (RN-04)"""
     cursor = conn.cursor()
@@ -289,6 +296,48 @@ def sync_all_weekly_liquidations(conn: sqlite3.Connection, week_id: int):
                 calc["advances_total"], calc["previous_debt"], calc["net_to_pay"],
                 calc["paid_amount"], calc["remaining_debt"], calc["status"]
             ))
+
+def sync_week_and_subsequent_open_liquidations(
+    conn: sqlite3.Connection,
+    week_id: int,
+    extra_week_id: Optional[int] = None,
+):
+    """
+    Recalculates liquidations for the given week(s) and cascades any updated
+    unpaid balances (RN-09) to subsequent OPEN weeks in chronological order.
+    """
+    cursor = conn.cursor()
+    target_ids = [week_id]
+    if extra_week_id is not None and extra_week_id != week_id:
+        target_ids.append(extra_week_id)
+
+    placeholders = ",".join("?" for _ in target_ids)
+    cursor.execute(
+        f"SELECT id, start_date FROM weeks WHERE id IN ({placeholders}) ORDER BY start_date ASC",
+        target_ids,
+    )
+    affected_weeks = cursor.fetchall()
+    if not affected_weeks:
+        return
+
+    synced_weeks = set()
+    for w in affected_weeks:
+        sync_all_weekly_liquidations(conn, w["id"])
+        synced_weeks.add(w["id"])
+
+    min_start = affected_weeks[0]["start_date"]
+    cursor.execute(
+        """
+        SELECT id FROM weeks
+        WHERE status = 'OPEN' AND start_date > ?
+        ORDER BY start_date ASC
+        """,
+        (min_start,),
+    )
+    for w in cursor.fetchall():
+        if w["id"] not in synced_weeks:
+            sync_all_weekly_liquidations(conn, w["id"])
+            synced_weeks.add(w["id"])
 
 def log_audit(conn: sqlite3.Connection, user: str, action: str, entity_type: str, entity_id: str,
               previous_data: Optional[Any] = None, new_data: Optional[Any] = None, reason: Optional[str] = None):

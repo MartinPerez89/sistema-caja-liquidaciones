@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional
 import datetime
 from ..database import get_db
 from ..models import AttendanceBatchUpdate
-from ..rules_engine import log_audit, round_money, get_employee_daily_value, sync_all_weekly_liquidations
+from ..rules_engine import log_audit, round_money, get_employee_daily_value, sync_week_and_subsequent_open_liquidations
 
 router = APIRouter(prefix="/api/attendance", tags=["attendance"])
 
@@ -114,7 +114,7 @@ def update_week_attendance(payload: AttendanceBatchUpdate):
             None, {"count": len(payload.items)}, "Actualización de grilla de asistencia semanal"
         )
 
-        # Sincronizar liquidaciones para que impacten los descuentos
-        sync_all_weekly_liquidations(conn, payload.week_id)
+        # Sincronizar liquidaciones de la semana y abiertas posteriores para que impacten los descuentos
+        sync_week_and_subsequent_open_liquidations(conn, payload.week_id)
 
         return {"message": "Asistencia actualizada y liquidaciones recalculadas con éxito"}

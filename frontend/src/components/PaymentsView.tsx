@@ -300,7 +300,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       {/* Modal Nuevo Pago */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">Registrar Pago Salarial</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Imputa el pago a la liquidación del empleado (total o parcial).
@@ -343,7 +343,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Fecha de pago</label>
                   <input
@@ -427,7 +427,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       {/* Modal Anulación de Pago */}
       {showCancelModal && paymentToCancel && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 mb-1">Anular Pago Salarial #{paymentToCancel.id}</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Se anulará el pago, se restituirá la deuda de la liquidación y, si fue pagado desde caja, se anulará también el egreso en caja.

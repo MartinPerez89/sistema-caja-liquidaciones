@@ -183,21 +183,21 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 w-full sm:w-auto">
           {!isClosed ? (
             <button
               onClick={handleCloseWeek}
-              className="flex items-center space-x-2 px-4 py-2.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer"
+              className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer w-full sm:w-auto"
             >
-              <Lock className="w-4 h-4 text-amber-400" />
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
               <span>Cerrar Semana y Trasladar Saldo</span>
             </button>
           ) : (
             <button
               onClick={() => setShowReopenModal(true)}
-              className="flex items-center space-x-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer"
+              className="flex items-center justify-center space-x-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer w-full sm:w-auto"
             >
-              <Unlock className="w-4 h-4" />
+              <Unlock className="w-4 h-4 shrink-0" />
               <span>Reabrir Semana (Autorizada)</span>
             </button>
           )}
@@ -205,12 +205,12 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
       </div>
 
       {/* Tarjeta de Conciliación de Caja */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-6 transition-colors">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider mb-4">
           Conciliación Final de Caja
         </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700">
             <span className="text-slate-500 dark:text-slate-400 text-xs font-semibold block uppercase">Saldo Inicial</span>
             <span className="text-xl font-bold text-slate-900 dark:text-white mt-1 block">
@@ -244,13 +244,13 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
         <div className="mt-4 p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 rounded-lg text-xs text-blue-900 dark:text-blue-200 flex items-start space-x-2">
           <HelpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
           <div>
-            <strong>Regla de negocio RN-03:</strong> Al cerrar la semana, el saldo final (${formatARS(balance.current_cash)}) se traslada como saldo inicial de la siguiente semana (Lunes a Viernes), salvo que se registre una <em>extracción total</em> antes del cierre, en cuyo caso la siguiente semana iniciará en $0,00.
+            <strong>Regla de negocio RN-03:</strong> Al cerrar la semana, el saldo final ({formatARS(balance.current_cash)}) se traslada como saldo inicial de la siguiente semana (Lunes a Viernes), salvo que se registre una <em>extracción total</em> antes del cierre, en cuyo caso la siguiente semana iniciará en $0,00.
           </div>
         </div>
       </div>
 
       {/* Sección Extracciones de Caja (RF-10) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 space-y-4 transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-6 space-y-4 transition-colors">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
@@ -261,18 +261,18 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               onClick={() => handleOpenExtraction('PARCIAL')}
               disabled={isClosed || balance.current_cash <= 0}
-              className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
+              className="flex-1 sm:flex-initial px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition-all disabled:opacity-50 cursor-pointer text-center"
             >
               Extracción Parcial
             </button>
             <button
               onClick={() => handleOpenExtraction('TOTAL')}
               disabled={isClosed || balance.current_cash <= 0}
-              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-all disabled:opacity-50 shadow-sm cursor-pointer"
+              className="flex-1 sm:flex-initial px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-all disabled:opacity-50 shadow-sm cursor-pointer text-center"
             >
               Extracción Total (Dejar en $0)
             </button>
@@ -326,18 +326,18 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
       {/* Modal Extracción */}
       {showExtractionModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
               Registrar Extracción {extractionForm.extraction_type === 'TOTAL' ? 'Total' : 'Parcial'} de Caja
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               {extractionForm.extraction_type === 'TOTAL'
-                ? 'La extracción total retirará todo el efectivo restante ($' + formatARS(balance.current_cash) + ') dejando la caja en cero.'
+                ? 'La extracción total retirará todo el efectivo restante (' + formatARS(balance.current_cash) + ') dejando la caja en cero.'
                 : 'Indique el importe a retirar de la caja.'}
             </p>
 
             <form onSubmit={handleSubmitExtraction} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Fecha</label>
                   <input
@@ -413,7 +413,7 @@ export const ClosureView: React.FC<ClosureViewProps> = ({
       {/* Modal Reapertura de Semana */}
       {showReopenModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-amber-600 dark:text-amber-400 mb-1">Reapertura de Semana Cerrada</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Por norma de control y auditoría (RF-10, RN-10), la reapertura de una semana cerrada requiere motivo y quedará asentada en la bitácora.

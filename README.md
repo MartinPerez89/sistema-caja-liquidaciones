@@ -82,4 +82,4 @@ El sistema cuenta con una suite de pruebas que valida matemáticamente todas las
 ```powershell
 python -m unittest backend.tests.test_business_rules
 ```
-Resultado: **7 de 7 pruebas aprobadas (100% éxito)**.
+Resultado: **12 de 12 pruebas aprobadas (100% éxito)**.

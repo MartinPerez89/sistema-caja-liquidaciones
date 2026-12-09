@@ -19,6 +19,17 @@ export const BASE_URL = rawApiUrl ? `${rawApiUrl}/api` : '/api';
 
 export const getExcelDownloadUrl = (weekId: number) => `${BASE_URL}/reports/excel/${weekId}`;
 
+export const getWeekReportSummary = (weekId: number) =>
+  fetchJson<{
+    week: Week;
+    cash_balance: Week['balance'];
+    movements: Movement[];
+    liquidations: Liquidation[];
+    payments: Payment[];
+    extractions: CashExtraction[];
+    coverages: ShiftCoverage[];
+  }>(`/reports/summary/${weekId}`);
+
 export async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${url}`, {
     headers: {

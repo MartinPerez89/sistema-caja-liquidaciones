@@ -12,15 +12,10 @@ import {
   parseCurrencyInput
 } from '../api';
 import {
-  CalendarCheck,
   Save,
-  AlertCircle,
-  UserCheck,
-  UserX,
   HelpCircle,
   Plus,
-  Trash2,
-  Calendar
+  Trash2
 } from 'lucide-react';
 
 interface AttendanceViewProps {
@@ -217,7 +212,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
           {hasChanges && (
             <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 animate-pulse">
               ● Cambios pendientes de guardar
@@ -226,7 +221,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           <button
             onClick={handleSaveAttendance}
             disabled={saving || currentWeek?.status === 'CLOSED'}
-            className="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
+            className="flex items-center justify-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto"
           >
             <Save className="w-4 h-4" />
             <span>{saving ? 'Guardando...' : 'Guardar Asistencia'}</span>
@@ -398,7 +393,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       {/* Modal Registrar Cobertura */}
       {showCoverageModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">Registrar Cobertura de Turno</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Indique quién estuvo ausente y quién realizó la cobertura.
@@ -416,7 +411,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Empleado Ausente</label>
                   <select
@@ -452,7 +447,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
                     Descuento al Ausente ($ ARS)

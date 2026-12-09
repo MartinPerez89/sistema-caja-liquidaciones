@@ -6,19 +6,14 @@ import {
   updateEmployee,
   getEmployeeSalaryHistory,
   formatARS,
+  getTodayDate,
   formatCurrencyInput,
   parseCurrencyInput
 } from '../api';
 import {
-  Users,
   UserPlus,
   Edit2,
-  History,
-  CheckCircle,
-  XCircle,
-  Clock,
-  ShieldAlert,
-  Calendar
+  History
 } from 'lucide-react';
 
 interface EmployeesViewProps {
@@ -40,7 +35,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
     reference_days: '5',
     habitual_shift: 'Turno Mañana',
     active: 1,
-    effective_from: new Date().toISOString().slice(0, 10),
+    effective_from: getTodayDate(),
     reason: '',
   });
 
@@ -74,7 +69,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
       reference_days: '5',
       habitual_shift: 'Turno General',
       active: 1,
-      effective_from: new Date().toISOString().slice(0, 10),
+      effective_from: getTodayDate(),
       reason: 'Alta de nuevo empleado',
     });
     setShowModal(true);
@@ -89,7 +84,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
       reference_days: emp.reference_days.toString(),
       habitual_shift: emp.habitual_shift || 'General',
       active: emp.active,
-      effective_from: new Date().toISOString().slice(0, 10),
+      effective_from: getTodayDate(),
       reason: '',
     });
     setShowModal(true);
@@ -242,7 +237,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
       {/* Modal Editar / Crear */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
               {isEditing ? `Editar Condiciones de ${formData.name}` : 'Registrar Nuevo Empleado'}
             </h3>
@@ -262,7 +257,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Sueldo Semanal ($ ARS)</label>
                   <div className="relative">
@@ -299,7 +294,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Turno habitual</label>
                   <input
@@ -375,16 +370,16 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ userRole, onRefres
       {/* Modal Historial Salarial */}
       {showHistoryModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] flex flex-col">
             <div className="flex items-center space-x-2 mb-2 text-slate-900 dark:text-white">
-              <History className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <History className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <h3 className="text-base font-bold">Historial Salarial — {historyEmpName}</h3>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Registro histórico de modificaciones y vigencias (RF-03, RN-10).
             </p>
 
-            <div className="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+            <div className="max-h-72 overflow-y-auto overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-semibold text-[10px]">

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from typing import List, Dict, Any, Optional
 import datetime
+import sqlite3
 from ..database import get_db
 from ..models import EmployeeCreate, EmployeeUpdate
 from ..rules_engine import log_audit, round_money, sync_all_weekly_liquidations
@@ -77,25 +78,29 @@ def update_employee(employee_id: int, payload: EmployeeUpdate):
             raise HTTPException(status_code=404, detail="Empleado no encontrado")
 
         old_data = dict(old_emp)
-        salary_changed = (old_emp["weekly_salary"] != payload.weekly_salary) or (old_emp["reference_days"] != payload.reference_days)
+        new_salary = round_money(payload.weekly_salary)
+        salary_changed = (round_money(old_emp["weekly_salary"]) != new_salary) or (old_emp["reference_days"] != payload.reference_days)
 
-        cursor.execute("""
-            UPDATE employees
-            SET name = ?,
-                weekly_salary = ?,
-                reference_days = ?,
-                habitual_shift = ?,
-                active = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-        """, (
-            payload.name.strip(),
-            round_money(payload.weekly_salary),
-            payload.reference_days,
-            payload.habitual_shift,
-            payload.active,
-            employee_id
-        ))
+        try:
+            cursor.execute("""
+                UPDATE employees
+                SET name = ?,
+                    weekly_salary = ?,
+                    reference_days = ?,
+                    habitual_shift = ?,
+                    active = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (
+                payload.name.strip(),
+                new_salary,
+                payload.reference_days,
+                payload.habitual_shift,
+                payload.active,
+                employee_id
+            ))
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail=f"Ya existe otro empleado registrado con el nombre '{payload.name.strip()}'")
 
         effective_date = payload.effective_from or datetime.date.today().isoformat()
 
@@ -105,7 +110,7 @@ def update_employee(employee_id: int, payload: EmployeeUpdate):
                 VALUES (?, ?, ?, ?, ?)
             """, (
                 employee_id,
-                round_money(payload.weekly_salary),
+                new_salary,
                 payload.reference_days,
                 effective_date,
                 payload.reason or "Modificación de sueldo / días de referencia"
@@ -116,8 +121,8 @@ def update_employee(employee_id: int, payload: EmployeeUpdate):
             old_data, payload.dict(), payload.reason
         )
 
-        # Sincronizar semana activa si existe
-        cursor.execute("SELECT id FROM weeks WHERE status = 'OPEN'")
+        # Sincronizar semanas abiertas en orden cronológico para mantener arrastre RN-09
+        cursor.execute("SELECT id FROM weeks WHERE status = 'OPEN' ORDER BY start_date ASC")
         open_weeks = cursor.fetchall()
         for w in open_weeks:
             sync_all_weekly_liquidations(conn, w["id"])

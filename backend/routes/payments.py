@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException
 from typing import List, Dict, Any, Optional
 from ..database import get_db
 from ..models import SalaryPaymentCreate, PaymentCancel
-from ..rules_engine import log_audit, round_money, sync_all_weekly_liquidations, calculate_week_cash_balance
+from ..rules_engine import log_audit, round_money, sync_week_and_subsequent_open_liquidations, calculate_week_cash_balance, format_ars_py
 
 router = APIRouter(prefix="/api/payments", tags=["payments"])
 
@@ -68,7 +68,7 @@ def create_salary_payment(payload: SalaryPaymentCreate):
         if payload.fund_source == "CAJA":
             cash_info = calculate_week_cash_balance(conn, week_id)
             if cash_info["current_cash"] < amount:
-                cash_warning = f"Atención: El saldo en caja (${cash_info['current_cash']:,.2f}) es inferior al importe a pagar (${amount:,.2f})."
+                cash_warning = f"Atención: El saldo en caja ({format_ars_py(cash_info['current_cash'])}) es inferior al importe a pagar ({format_ars_py(amount)})."
 
         movement_id = None
         if payload.fund_source == "CAJA":
@@ -112,8 +112,8 @@ def create_salary_payment(payload: SalaryPaymentCreate):
             f"Pago a {emp_name}: ${amount} mediante {payload.fund_source}" + (f" (Egreso Mov #{movement_id})" if movement_id else " (Fondos externos)")
         )
 
-        # Sincronizar estado de liquidación
-        sync_all_weekly_liquidations(conn, week_id)
+        # Sincronizar estado de liquidación y semanas abiertas posteriores
+        sync_week_and_subsequent_open_liquidations(conn, week_id)
 
         return {
             "id": payment_id,
@@ -130,12 +130,23 @@ def cancel_salary_payment(payment_id: int, payload: PaymentCancel):
     """
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM salary_payments WHERE id = ?", (payment_id,))
+        cursor.execute("""
+            SELECT sp.*, w.status as week_status
+            FROM salary_payments sp
+            JOIN weeks w ON sp.week_id = w.id
+            WHERE sp.id = ?
+        """, (payment_id,))
         payment = cursor.fetchone()
         if not payment:
             raise HTTPException(status_code=404, detail="Pago no encontrado")
+        if payment["week_status"] == "CLOSED":
+            raise HTTPException(status_code=400, detail="No se pueden anular pagos en una semana cerrada. Reabra la semana primero.")
         if payment["is_cancelled"] == 1:
             raise HTTPException(status_code=400, detail="El pago ya se encuentra anulado")
+
+        reason_clean = (payload.reason or "").strip()
+        if len(reason_clean) < 3:
+            raise HTTPException(status_code=400, detail="El motivo de anulación es obligatorio (mínimo 3 caracteres)")
 
         old_data = dict(payment)
 
@@ -145,7 +156,7 @@ def cancel_salary_payment(payment_id: int, payload: PaymentCancel):
             SET is_cancelled = 1,
                 cancelled_reason = ?
             WHERE id = ?
-        """, (payload.reason, payment_id))
+        """, (reason_clean, payment_id))
 
         # Si generó movimiento en caja, anularlo también
         if payment["movement_id"]:
@@ -156,13 +167,13 @@ def cancel_salary_payment(payment_id: int, payload: PaymentCancel):
                     cancelled_at = CURRENT_TIMESTAMP,
                     cancelled_by = ?
                 WHERE id = ?
-            """, (f"Anulación de pago #{payment_id}: {payload.reason}", payload.user, payment["movement_id"]))
+            """, (f"Anulación de pago #{payment_id}: {reason_clean}", payload.user, payment["movement_id"]))
 
         log_audit(
             conn, payload.user, "CANCEL_SALARY_PAYMENT", "salary_payments", str(payment_id),
-            old_data, {"is_cancelled": 1, "reason": payload.reason}, payload.reason
+            old_data, {"is_cancelled": 1, "reason": reason_clean}, reason_clean
         )
 
-        sync_all_weekly_liquidations(conn, payment["week_id"])
+        sync_week_and_subsequent_open_liquidations(conn, payment["week_id"])
 
         return {"message": "Pago anulado correctamente conservando trazabilidad"}

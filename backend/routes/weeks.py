@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional
 import datetime
 from ..database import get_db
 from ..models import WeekCreate, WeekClose, WeekReopen
-from ..rules_engine import calculate_week_cash_balance, sync_all_weekly_liquidations, log_audit, round_money
+from ..rules_engine import calculate_week_cash_balance, sync_all_weekly_liquidations, sync_week_and_subsequent_open_liquidations, log_audit, round_money
 
 router = APIRouter(prefix="/api/weeks", tags=["weeks"])
 
@@ -65,10 +65,29 @@ def create_week(payload: WeekCreate):
     with get_db() as conn:
         cursor = conn.cursor()
         try:
+            start_d = datetime.date.fromisoformat(payload.start_date)
+            end_d = datetime.date.fromisoformat(payload.end_date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Formato de fecha inválido. Utilice AAAA-MM-DD.")
+        if start_d > end_d:
+            raise HTTPException(status_code=400, detail="La fecha de inicio no puede ser posterior a la fecha de fin")
+
+        cursor.execute("""
+            SELECT week_code FROM weeks
+            WHERE NOT (end_date < ? OR start_date > ?)
+        """, (payload.start_date, payload.end_date))
+        overlap = cursor.fetchone()
+        if overlap:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El rango de fechas se superpone con la semana existente {overlap['week_code']}"
+            )
+
+        try:
             cursor.execute("""
                 INSERT INTO weeks (week_code, start_date, end_date, initial_cash, status, notes)
                 VALUES (?, ?, ?, ?, 'OPEN', ?)
-            """, (payload.week_code, payload.start_date, payload.end_date, payload.initial_cash, payload.notes))
+            """, (payload.week_code, payload.start_date, payload.end_date, round_money(payload.initial_cash), payload.notes))
             new_id = cursor.lastrowid
             log_audit(conn, payload.user, "CREATE_WEEK", "weeks", str(new_id), None, payload.dict(), "Creación de nueva semana operativa")
             sync_all_weekly_liquidations(conn, new_id)
@@ -98,10 +117,14 @@ def close_week(week_id: int, payload: WeekClose):
         balance = calculate_week_cash_balance(conn, week_id)
         final_cash = balance["current_cash"]
 
-        # Verificar si hubo extracción total registrada
+        # Verificar si hubo extracción total activa registrada (no anulada)
         cursor.execute("""
-            SELECT id FROM cash_extractions 
-            WHERE week_id = ? AND extraction_type = 'TOTAL'
+            SELECT ce.id
+            FROM cash_extractions ce
+            JOIN movements m ON ce.movement_id = m.id
+            WHERE ce.week_id = ?
+              AND ce.extraction_type = 'TOTAL'
+              AND m.is_cancelled = 0
         """, (week_id,))
         has_total_extraction = cursor.fetchone() is not None
 
@@ -124,14 +147,15 @@ def close_week(week_id: int, payload: WeekClose):
             f"Cierre semanal con saldo final: {final_cash}"
         )
 
-        # Proponer y crear automáticamente la siguiente semana si no existe
+        # Proponer y crear automáticamente la siguiente semana si no existe;
+        # si ya existe abierta (ej. tras reapertura y nuevo cierre), sincronizar saldo inicial y arrastre
         curr_start = datetime.date.fromisoformat(week["start_date"])
         next_monday = curr_start + datetime.timedelta(days=7)
         next_friday = next_monday + datetime.timedelta(days=4)
         iso_year, iso_week, _ = next_monday.isocalendar()
         next_week_code = f"{iso_year}-W{iso_week:02d}"
 
-        cursor.execute("SELECT id FROM weeks WHERE week_code = ?", (next_week_code,))
+        cursor.execute("SELECT id, status, initial_cash FROM weeks WHERE week_code = ?", (next_week_code,))
         existing_next = cursor.fetchone()
         if not existing_next:
             cursor.execute("""
@@ -143,6 +167,16 @@ def close_week(week_id: int, payload: WeekClose):
             log_audit(conn, "SISTEMA", "AUTO_CREATE_NEXT_WEEK", "weeks", str(next_id), None,
                       {"week_code": next_week_code, "initial_cash": next_initial_cash},
                       "Traslado de saldo inicial según RN-03")
+        elif existing_next["status"] == "OPEN":
+            old_next_initial = round_money(existing_next["initial_cash"])
+            if old_next_initial != next_initial_cash:
+                cursor.execute("UPDATE weeks SET initial_cash = ? WHERE id = ?", (next_initial_cash, existing_next["id"]))
+                log_audit(
+                    conn, "SISTEMA", "SYNC_NEXT_WEEK_INITIAL_CASH", "weeks", str(existing_next["id"]),
+                    {"initial_cash": old_next_initial}, {"initial_cash": next_initial_cash},
+                    "Actualización de saldo inicial trasladado tras nuevo cierre de semana anterior (RN-03)"
+                )
+            sync_week_and_subsequent_open_liquidations(conn, existing_next["id"])
 
         return {
             "message": "Semana cerrada correctamente",

@@ -4,7 +4,7 @@ import datetime
 import sqlite3
 from ..database import get_db
 from ..models import MovementCreate, MovementUpdate, MovementCancel
-from ..rules_engine import log_audit, sync_all_weekly_liquidations, round_money
+from ..rules_engine import log_audit, sync_week_and_subsequent_open_liquidations, round_money
 
 router = APIRouter(prefix="/api/movements", tags=["movements"])
 
@@ -15,6 +15,56 @@ def _resolve_week_for_date(cursor: sqlite3.Cursor, date_str: str) -> Optional[sq
         WHERE ? BETWEEN start_date AND end_date
     """, (date_str,))
     return cursor.fetchone()
+
+def _validate_movement_fields(
+    cursor: sqlite3.Cursor,
+    movement_type: str,
+    date_str: str,
+    amount: float,
+    concept: str,
+    category: str,
+    related_entity_type: Optional[str],
+    related_entity_id: Optional[int],
+):
+    """Validación compartida para alta y edición de movimientos (RF-01, RF-14)."""
+    try:
+        datetime.date.fromisoformat(date_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Formato de fecha inválido. Utilice el formato AAAA-MM-DD.")
+
+    amount_rounded = round_money(amount)
+    if amount_rounded <= 0:
+        raise HTTPException(status_code=400, detail="El importe debe ser mayor a cero.")
+
+    concept_clean = (concept or "").strip()
+    if not concept_clean:
+        raise HTTPException(status_code=400, detail="El concepto es obligatorio.")
+
+    category_clean = (category or "").strip()
+    if not category_clean:
+        raise HTTPException(status_code=400, detail="La categoría es obligatoria.")
+
+    cursor.execute("SELECT type FROM categories WHERE name = ?", (category_clean,))
+    cat_row = cursor.fetchone()
+    if cat_row and cat_row["type"] != movement_type:
+        raise HTTPException(
+            status_code=400,
+            detail=f"La categoría '{category_clean}' no corresponde al tipo de movimiento {movement_type}."
+        )
+
+    rel_type = related_entity_type
+    rel_id = related_entity_id
+    if rel_type in (None, "OTRO"):
+        rel_type = None
+        rel_id = None
+    elif rel_type == "EMPLEADO":
+        if not rel_id:
+            raise HTTPException(status_code=400, detail="Debe seleccionar el empleado asociado al movimiento.")
+        cursor.execute("SELECT id FROM employees WHERE id = ?", (rel_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="El empleado asociado no existe.")
+
+    return amount_rounded, concept_clean, category_clean, rel_type, rel_id
 
 def perform_check_duplicate(conn: sqlite3.Connection, payload: MovementCreate) -> Dict[str, Any]:
     """
@@ -112,46 +162,20 @@ def perform_update_movement(conn: sqlite3.Connection, movement_id: int, payload:
             detail="El motivo de la modificación es obligatorio (mínimo 3 caracteres) para conservar la auditoría."
         )
 
-    # Regla 4: Validaciones de campos obligatorios e importe
-    amount_rounded = round_money(payload.amount)
-    if amount_rounded <= 0:
-        raise HTTPException(status_code=400, detail="El importe debe ser mayor a cero.")
-
-    concept_clean = (payload.concept or "").strip()
-    if not concept_clean:
-        raise HTTPException(status_code=400, detail="El concepto es obligatorio.")
-
-    category_clean = (payload.category or "").strip()
-    if not category_clean:
-        raise HTTPException(status_code=400, detail="La categoría es obligatoria.")
-
-    cursor.execute("SELECT type FROM categories WHERE name = ?", (category_clean,))
-    cat_row = cursor.fetchone()
-    if cat_row and cat_row["type"] != old_data["type"]:
-        raise HTTPException(
-            status_code=400,
-            detail=f"La categoría '{category_clean}' no corresponde al tipo de movimiento {old_data['type']}."
-        )
-
-    rel_type = payload.related_entity_type
-    rel_id = payload.related_entity_id
-    if rel_type in (None, "OTRO"):
-        rel_type = None
-        rel_id = None
-    elif rel_type == "EMPLEADO":
-        if not rel_id:
-            raise HTTPException(status_code=400, detail="Debe seleccionar el empleado asociado al movimiento.")
-        cursor.execute("SELECT id FROM employees WHERE id = ?", (rel_id,))
-        if not cursor.fetchone():
-            raise HTTPException(status_code=404, detail="El empleado asociado no existe.")
-
-    # Regla 3: Validar fecha y semana destino cuando cambia la fecha
+    # Regla 4: Validaciones compartidas de importe, fecha y campos obligatorios
     target_date = (payload.date if payload.date else old_data["date"]).strip()
-    try:
-        datetime.date.fromisoformat(target_date)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Formato de fecha inválido. Utilice el formato AAAA-MM-DD.")
+    amount_rounded, concept_clean, category_clean, rel_type, rel_id = _validate_movement_fields(
+        cursor,
+        old_data["type"],
+        target_date,
+        payload.amount,
+        payload.concept,
+        payload.category,
+        payload.related_entity_type,
+        payload.related_entity_id,
+    )
 
+    # Regla 3: Validar semana destino cuando cambia la fecha
     if target_date != old_data["date"]:
         matched_week = _resolve_week_for_date(cursor, target_date)
         if not matched_week:
@@ -165,10 +189,8 @@ def perform_update_movement(conn: sqlite3.Connection, movement_id: int, payload:
                 detail=f"La semana correspondiente a la fecha {target_date} ({matched_week['week_code']}) está cerrada. Debe reabrirla antes de trasladar movimientos."
             )
         new_week_id = matched_week["id"]
-        new_week_start = matched_week["start_date"]
     else:
         new_week_id = old_week_id
-        new_week_start = old_week["start_date"]
 
     # Persistencia atómica (el tipo e id no se modifican)
     cursor.execute("""
@@ -207,24 +229,7 @@ def perform_update_movement(conn: sqlite3.Connection, movement_id: int, payload:
     )
 
     # Regla 5: Recalcular liquidaciones de la semana anterior, nueva y abiertas posteriores
-    synced_weeks = set()
-    sync_all_weekly_liquidations(conn, old_week_id)
-    synced_weeks.add(old_week_id)
-
-    if new_week_id != old_week_id:
-        sync_all_weekly_liquidations(conn, new_week_id)
-        synced_weeks.add(new_week_id)
-
-    min_start = min(old_week["start_date"], new_week_start)
-    cursor.execute("""
-        SELECT id FROM weeks
-        WHERE status = 'OPEN' AND start_date > ?
-        ORDER BY start_date ASC
-    """, (min_start,))
-    for w in cursor.fetchall():
-        if w["id"] not in synced_weeks:
-            sync_all_weekly_liquidations(conn, w["id"])
-            synced_weeks.add(w["id"])
+    sync_week_and_subsequent_open_liquidations(conn, old_week_id, new_week_id)
 
     return {
         "message": (
@@ -297,22 +302,84 @@ def check_duplicate(payload: MovementCreate):
     with get_db() as conn:
         return perform_check_duplicate(conn, payload)
 
+def perform_cancel_movement(conn: sqlite3.Connection, movement_id: int, payload: MovementCancel) -> Dict[str, Any]:
+    """
+    RF-01, RN-10: Anulación sin borrado físico, conservando trazabilidad.
+    Rechaza anulación en semanas cerradas y en movimientos vinculados a pagos salariales.
+    """
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT m.*, w.status as week_status, w.week_code as week_code
+        FROM movements m
+        JOIN weeks w ON m.week_id = w.id
+        WHERE m.id = ?
+    """, (movement_id,))
+    old_row = cursor.fetchone()
+    if not old_row:
+        raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    if old_row["week_status"] == "CLOSED":
+        raise HTTPException(
+            status_code=400,
+            detail=f"No se pueden anular movimientos de una semana cerrada ({old_row['week_code']}). Debe reabrir la semana primero."
+        )
+    if old_row["is_cancelled"] == 1:
+        raise HTTPException(status_code=400, detail="El movimiento ya se encuentra anulado")
+
+    cursor.execute("SELECT id FROM salary_payments WHERE movement_id = ?", (movement_id,))
+    if cursor.fetchone():
+        raise HTTPException(
+            status_code=400,
+            detail="Este movimiento está vinculado a un pago salarial. Anúlelo desde la sección Pagos para mantener la consistencia de la liquidación."
+        )
+
+    reason_clean = (payload.reason or "").strip()
+    if len(reason_clean) < 3:
+        raise HTTPException(status_code=400, detail="El motivo de anulación es obligatorio (mínimo 3 caracteres)")
+
+    old_data = dict(old_row)
+
+    cursor.execute("""
+        UPDATE movements
+        SET is_cancelled = 1,
+            cancelled_reason = ?,
+            cancelled_at = CURRENT_TIMESTAMP,
+            cancelled_by = ?
+        WHERE id = ?
+    """, (reason_clean, payload.user, movement_id))
+
+    log_audit(
+        conn, payload.user, "CANCEL_MOVEMENT", "movements", str(movement_id),
+        old_data, {"is_cancelled": 1, "cancelled_reason": reason_clean}, reason_clean
+    )
+
+    sync_week_and_subsequent_open_liquidations(conn, old_data["week_id"])
+
+    return {"message": "Movimiento anulado correctamente conservando trazabilidad"}
+
 @router.post("")
 def create_movement(payload: MovementCreate):
     with get_db() as conn:
         cursor = conn.cursor()
-        
+
+        target_date = payload.date.strip()
+        amount_rounded, concept_clean, category_clean, rel_type, rel_id = _validate_movement_fields(
+            cursor,
+            payload.type,
+            target_date,
+            payload.amount,
+            payload.concept,
+            payload.category,
+            payload.related_entity_type,
+            payload.related_entity_id,
+        )
+
         # Asignar la semana correspondiente a la fecha del movimiento (RN-01)
         target_week_id = payload.week_id
-        cursor.execute("""
-            SELECT id, status FROM weeks 
-            WHERE ? BETWEEN start_date AND end_date
-        """, (payload.date,))
-        matched_week = cursor.fetchone()
+        matched_week = _resolve_week_for_date(cursor, target_date)
         if matched_week:
             target_week_id = matched_week["id"]
             if matched_week["status"] == "CLOSED":
-                raise HTTPException(status_code=400, detail=f"La semana correspondiente a la fecha {payload.date} está cerrada")
+                raise HTTPException(status_code=400, detail=f"La semana correspondiente a la fecha {target_date} está cerrada")
         else:
             cursor.execute("SELECT status FROM weeks WHERE id = ?", (payload.week_id,))
             week = cursor.fetchone()
@@ -329,29 +396,30 @@ def create_movement(payload: MovementCreate):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             target_week_id,
-            payload.date,
+            target_date,
             payload.type,
-            round_money(payload.amount),
-            payload.concept.strip(),
-            payload.category,
+            amount_rounded,
+            concept_clean,
+            category_clean,
             payload.fund_source,
-            payload.related_entity_type,
-            payload.related_entity_id,
-            payload.notes
+            rel_type,
+            rel_id,
+            payload.notes or ""
         ))
         new_id = cursor.lastrowid
+
+        cursor.execute("SELECT * FROM movements WHERE id = ?", (new_id,))
+        created_data = dict(cursor.fetchone())
 
         # Auditoría
         log_audit(
             conn, payload.user, "CREATE_MOVEMENT", "movements", str(new_id),
-            None, payload.dict(), f"Alta de movimiento {payload.type}: ${payload.amount} ({payload.category}) - Fecha: {payload.date}"
+            None, created_data, f"Alta de movimiento {payload.type}: ${amount_rounded} ({category_clean}) - Fecha: {target_date}"
         )
 
-        # Si es un adelanto o pago a empleado, sincronizar liquidaciones
-        if payload.category in ['Adelanto', 'Pago semanal', 'Pago del día'] or payload.related_entity_type == 'EMPLEADO':
-            sync_all_weekly_liquidations(conn, target_week_id)
-            if target_week_id != payload.week_id:
-                sync_all_weekly_liquidations(conn, payload.week_id)
+        # Si es un adelanto o pago a empleado, sincronizar liquidaciones (y semanas abiertas posteriores)
+        if category_clean in ['Adelanto', 'Pago semanal', 'Pago del día'] or rel_type == 'EMPLEADO':
+            sync_week_and_subsequent_open_liquidations(conn, target_week_id, payload.week_id)
 
         return {"id": new_id, "message": "Movimiento registrado con éxito"}
 
@@ -369,30 +437,4 @@ def cancel_movement(movement_id: int, payload: MovementCancel):
     RF-01, RN-10: Anulación sin borrado físico, conservando trazabilidad.
     """
     with get_db() as conn:
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM movements WHERE id = ?", (movement_id,))
-        old_row = cursor.fetchone()
-        if not old_row:
-            raise HTTPException(status_code=404, detail="Movimiento no encontrado")
-        if old_row["is_cancelled"] == 1:
-            raise HTTPException(status_code=400, detail="El movimiento ya se encuentra anulado")
-
-        old_data = dict(old_row)
-
-        cursor.execute("""
-            UPDATE movements
-            SET is_cancelled = 1,
-                cancelled_reason = ?,
-                cancelled_at = CURRENT_TIMESTAMP,
-                cancelled_by = ?
-            WHERE id = ?
-        """, (payload.reason, payload.user, movement_id))
-
-        log_audit(
-            conn, payload.user, "CANCEL_MOVEMENT", "movements", str(movement_id),
-            old_data, {"is_cancelled": 1, "cancelled_reason": payload.reason}, payload.reason
-        )
-
-        sync_all_weekly_liquidations(conn, old_data["week_id"])
-
-        return {"message": "Movimiento anulado correctamente conservando trazabilidad"}
+        return perform_cancel_movement(conn, movement_id, payload)

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from typing import List, Dict, Any, Optional
 from ..database import get_db
-from ..rules_engine import calculate_employee_weekly_liquidation, sync_all_weekly_liquidations, log_audit, round_money
+from ..rules_engine import calculate_employee_weekly_liquidation, sync_all_weekly_liquidations, log_audit, round_money, format_ars_py
 
 router = APIRouter(prefix="/api/liquidations", tags=["liquidations"])
 
@@ -63,7 +63,13 @@ def get_week_liquidations(week_id: int):
                 "combined_net": round_money(ariel_info["net_to_pay"] + erica_info["net_to_pay"]),
                 "combined_paid": round_money(ariel_info["paid_amount"] + erica_info["paid_amount"]),
                 "combined_remaining": round_money(ariel_info["remaining_debt"] + erica_info["remaining_debt"]),
-                "summary_text": f"Ariel: ${ariel_info['net_to_pay']:,.2f} (Pagado: ${ariel_info['paid_amount']:,.2f}, Pendiente: ${ariel_info['remaining_debt']:,.2f}) | Erica: ${erica_info['net_to_pay']:,.2f} (Pagado: ${erica_info['paid_amount']:,.2f}, Pendiente: ${erica_info['remaining_debt']:,.2f}) | Total: ${round_money(ariel_info['net_to_pay'] + erica_info['net_to_pay']):,.2f}"
+                "summary_text": (
+                    f"Ariel: {format_ars_py(ariel_info['net_to_pay'])} "
+                    f"(Pagado: {format_ars_py(ariel_info['paid_amount'])}, Pendiente: {format_ars_py(ariel_info['remaining_debt'])}) | "
+                    f"Erica: {format_ars_py(erica_info['net_to_pay'])} "
+                    f"(Pagado: {format_ars_py(erica_info['paid_amount'])}, Pendiente: {format_ars_py(erica_info['remaining_debt'])}) | "
+                    f"Total: {format_ars_py(round_money(ariel_info['net_to_pay'] + erica_info['net_to_pay']))}"
+                )
             }
 
         return {
@@ -82,10 +88,17 @@ def confirm_liquidation(liquidation_id: int, user: str = "Operador"):
     """
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM liquidations WHERE id = ?", (liquidation_id,))
+        cursor.execute("""
+            SELECT l.*, w.status as week_status
+            FROM liquidations l
+            JOIN weeks w ON l.week_id = w.id
+            WHERE l.id = ?
+        """, (liquidation_id,))
         liq = cursor.fetchone()
         if not liq:
             raise HTTPException(status_code=404, detail="Liquidación no encontrada")
+        if liq["week_status"] == "CLOSED":
+            raise HTTPException(status_code=400, detail="No se puede confirmar una liquidación en una semana cerrada")
 
         cursor.execute("""
             UPDATE liquidations

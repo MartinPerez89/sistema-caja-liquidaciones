@@ -33,9 +33,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
   return (
     <div className="space-y-6">
       {/* Banner de regla central y estado */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border border-slate-700/60 rounded-xl p-5 text-white shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border border-slate-700/60 rounded-xl p-4 sm:p-5 text-white shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
               Semana Operativa {currentWeek?.week_code}
             </span>
@@ -43,14 +43,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
               ({currentWeek?.start_date} al {currentWeek?.end_date})
             </span>
           </div>
-          <h2 className="text-xl font-extrabold mt-1 text-white">Panel de Control Financiero</h2>
+          <h2 className="text-lg sm:text-xl font-extrabold mt-1.5 text-white">Panel de Control Financiero</h2>
           <p className="text-xs text-slate-400 mt-0.5">
             Período operativo de 5 días (Lunes a Viernes). Trazabilidad garantizada según requerimientos funcionales.
           </p>
         </div>
 
         {/* Badge de regla central */}
-        <div className="bg-slate-800/90 border border-slate-700 rounded-lg p-3 max-w-md text-xs text-slate-300">
+        <div className="bg-slate-800/90 border border-slate-700 rounded-lg p-3 w-full md:max-w-md text-xs text-slate-300">
           <div className="flex items-center space-x-1.5 text-amber-400 font-semibold mb-1">
             <HelpCircle className="w-4 h-4" />
             <span>Regla Central de Consistencia</span>
@@ -64,18 +64,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
       {/* Tarjetas KPI de Caja (RF-02) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Saldo Actual */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div>
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+          <div className="flex justify-between items-start gap-2">
+            <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Saldo Actual en Caja</p>
-              <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1 break-words">
                 {formatARS(balance.current_cash)}
               </h3>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
                 Saldo inicial: {formatARS(balance.initial_cash)}
               </p>
             </div>
-            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-lg text-emerald-600 dark:text-emerald-400">
+            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-lg text-emerald-600 dark:text-emerald-400 shrink-0">
               <Wallet className="w-6 h-6" />
             </div>
           </div>
@@ -86,16 +86,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
         </div>
 
         {/* Total Ingresos */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div>
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+          <div className="flex justify-between items-start gap-2">
+            <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ingresos de la Semana</p>
-              <h3 className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
+              <h3 className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 break-words">
                 {formatARS(balance.total_incomes)}
               </h3>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">Acreditados en caja</p>
             </div>
-            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-lg text-emerald-600 dark:text-emerald-400">
+            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 rounded-lg text-emerald-600 dark:text-emerald-400 shrink-0">
               <TrendingUp className="w-6 h-6" />
             </div>
           </div>
@@ -106,16 +106,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
         </div>
 
         {/* Total Egresos */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div>
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+          <div className="flex justify-between items-start gap-2">
+            <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Egresos de la Semana</p>
-              <h3 className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1">
+              <h3 className="text-xl sm:text-2xl font-black text-rose-600 dark:text-rose-400 mt-1 break-words">
                 {formatARS(balance.total_expenses)}
               </h3>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">Adelantos, pagos y gastos</p>
             </div>
-            <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 rounded-lg text-rose-600 dark:text-rose-400">
+            <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 rounded-lg text-rose-600 dark:text-rose-400 shrink-0">
               <TrendingDown className="w-6 h-6" />
             </div>
           </div>
@@ -126,20 +126,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ currentWeek, onNav
         </div>
 
         {/* Saldo Proyectado / Obligaciones Pendientes */}
-        <div className={`bg-white dark:bg-slate-900 rounded-xl p-5 border shadow-sm relative overflow-hidden ${
+        <div className={`bg-white dark:bg-slate-900 rounded-xl p-4 sm:p-5 border shadow-sm relative overflow-hidden ${
           isLowCash ? 'border-amber-300 dark:border-amber-700 ring-1 ring-amber-200 dark:ring-amber-800/40' : 'border-slate-200 dark:border-slate-800'
         }`}>
-          <div className="flex justify-between items-start">
-            <div>
+          <div className="flex justify-between items-start gap-2">
+            <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Saldo Proyectado</p>
-              <h3 className={`text-2xl font-black mt-1 ${isLowCash ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
+              <h3 className={`text-xl sm:text-2xl font-black mt-1 break-words ${isLowCash ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
                 {formatARS(balance.projected_cash)}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 Sueldos pendientes: {formatARS(balance.pending_salary_obligations)}
               </p>
             </div>
-            <div className={`p-2.5 rounded-lg ${isLowCash ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400' : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'}`}>
+            <div className={`p-2.5 rounded-lg shrink-0 ${isLowCash ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400' : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'}`}>
               {isLowCash ? <AlertTriangle className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
             </div>
           </div>

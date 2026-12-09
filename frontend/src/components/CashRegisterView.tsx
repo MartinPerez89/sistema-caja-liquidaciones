@@ -203,6 +203,10 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
       alert('Por favor ingrese un concepto descriptivo');
       return;
     }
+    if (formData.category === 'Adelanto' && (formData.related_entity_type !== 'EMPLEADO' || !formData.related_entity_id)) {
+      alert('Para un Adelanto de sueldo debe seleccionar al empleado asociado (RN-06)');
+      return;
+    }
     if (formData.related_entity_type === 'EMPLEADO' && !formData.related_entity_id) {
       alert('Debe seleccionar el empleado asociado al movimiento');
       return;
@@ -373,16 +377,16 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
 
       {/* Filtros */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center gap-3 text-xs transition-colors">
-        <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400 font-semibold mr-1">
+        <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400 font-semibold mr-1 w-full sm:w-auto">
           <Filter className="w-3.5 h-3.5" />
           <span>Filtros:</span>
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
+            className="w-full sm:w-auto border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
           >
             <option value="ALL">Todos los tipos</option>
             <option value="INGRESO">Solo Ingresos</option>
@@ -390,11 +394,11 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </select>
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <select
             value={filterFundSource}
             onChange={(e) => setFilterFundSource(e.target.value)}
-            className="border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
+            className="w-full sm:w-auto border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
           >
             <option value="ALL">Cualquier origen</option>
             <option value="CAJA">Solo Caja</option>
@@ -402,11 +406,11 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </select>
         </div>
 
-        <div>
+        <div className="w-full sm:w-auto">
           <select
             value={filterCategory}
             onChange={(e) => setFilterCategory(e.target.value)}
-            className="border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
+            className="w-full sm:w-auto border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium focus:ring-1 focus:ring-emerald-500"
           >
             <option value="ALL">Todas las categorías</option>
             {categories.map((c) => (
@@ -417,7 +421,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
           </select>
         </div>
 
-        <label className="flex items-center space-x-1.5 ml-auto text-slate-600 dark:text-slate-300 cursor-pointer">
+        <label className="flex items-center space-x-1.5 w-full sm:w-auto sm:ml-auto text-slate-600 dark:text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={showCancelled}
@@ -557,8 +561,14 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                                 setCancelReason('');
                                 setCancelModalOpen(true);
                               }}
-                              disabled={isWeekClosed}
-                              title={isWeekClosed ? 'Semana cerrada: reabra la semana para anular' : 'Anular movimiento conservando trazabilidad'}
+                              disabled={isWeekClosed || isLinkedPayment}
+                              title={
+                                isWeekClosed
+                                  ? 'Semana cerrada: reabra la semana para anular'
+                                  : isLinkedPayment
+                                  ? 'Generado por pago salarial: anúlelo desde la sección Pagos'
+                                  : 'Anular movimiento conservando trazabilidad'
+                              }
                               aria-label={`Anular movimiento ${m.id}`}
                               className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -603,7 +613,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
             </p>
 
             <form onSubmit={handleSubmitMovement} className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="block text-slate-700 dark:text-slate-300 font-semibold">Fecha</label>
@@ -662,7 +672,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Categoría</label>
                   <select
@@ -845,7 +855,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({
       {/* Modal de Anulación con Motivo Obligatorio (RN-10) */}
       {cancelModalOpen && movementToCancel && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center space-x-2 text-rose-600 dark:text-rose-400 mb-2">
               <AlertTriangle className="w-5 h-5" />
               <h3 className="text-base font-bold text-slate-900 dark:text-white">Anulación de Movimiento #{movementToCancel.id}</h3>
